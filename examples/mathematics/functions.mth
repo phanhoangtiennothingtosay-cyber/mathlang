@@ -1,0 +1,5 @@
+radius = 5;
+area = Pi() * radius ^ 2;
+Print(area);
+Print(Sqrt(81));
+Print(Sin(Pi() / 2))

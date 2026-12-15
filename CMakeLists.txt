@@ -1,37 +1,66 @@
-cmake_minimum_required(VERSION 3.16)
-
-project(mathlang VERSION 0.1.0 LANGUAGES CXX)
-
+cmake_minimum_required(VERSION 3.20)
+project(MathLang VERSION 0.2.0 LANGUAGES CXX)
+include(GNUInstallDirs)
+include(CheckIncludeFileCXX)
+include(CTest)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-
-# The math core uses Boost.Multiprecision's header-only decimal type.
-include(CheckIncludeFileCXX)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 check_include_file_cxx("boost/multiprecision/cpp_dec_float.hpp" MATHLANG_HAS_BOOST_MULTIPRECISION)
 if(NOT MATHLANG_HAS_BOOST_MULTIPRECISION)
-    message(FATAL_ERROR
-        "MathLang's high-precision math core requires Boost headers. "
-        "On Termux, install them with: pkg install boost")
+    message(FATAL_ERROR "MathLang requires Boost headers. Termux: pkg install boost")
 endif()
-
-add_executable(mathlang
-    src/main.cpp
-    src/lexer.cpp
-    src/parser.cpp
-    src/ast.cpp
-    src/semantic.cpp
-    src/math.cpp
-    src/runtime.cpp
-    src/variables.cpp
-)
-
+function(mathlang_warnings target)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endfunction()
+add_library(mathlang_frontend STATIC src/ast.cpp src/lexer.cpp src/parser.cpp src/semantic.cpp)
+target_include_directories(mathlang_frontend PUBLIC include)
+mathlang_warnings(mathlang_frontend)
+add_library(mathlang_runtime SHARED
+    src/math.cpp src/runtime.cpp src/variables.cpp
+    src/runtime/value.cpp src/runtime/memory.cpp src/runtime/math_runtime.cpp
+    src/runtime/io.cpp src/runtime/error.cpp src/runtime/execution.cpp src/runtime/runtime_api.cpp)
+target_include_directories(mathlang_runtime PUBLIC include)
+set_target_properties(mathlang_runtime PROPERTIES OUTPUT_NAME mathlang_runtime VERSION ${PROJECT_VERSION} SOVERSION 0)
+mathlang_warnings(mathlang_runtime)
+add_library(mathlang_codegen STATIC src/codegen/assembly_generator.cpp src/codegen/arm64_backend.cpp src/codegen/source_mapping.cpp)
+target_include_directories(mathlang_codegen PUBLIC include)
+target_link_libraries(mathlang_codegen PUBLIC mathlang_frontend)
+mathlang_warnings(mathlang_codegen)
+add_library(mathlang_assembler STATIC src/assembler/assembler.cpp src/assembler/instruction.cpp src/assembler/object_file.cpp)
+target_include_directories(mathlang_assembler PUBLIC include)
+mathlang_warnings(mathlang_assembler)
+add_executable(mathlang src/main.cpp)
 target_include_directories(mathlang PRIVATE include)
-
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    target_compile_options(mathlang PRIVATE
-        -Wall
-        -Wextra
-        -Wpedantic
-    )
+target_link_libraries(mathlang PRIVATE mathlang_frontend mathlang_runtime mathlang_codegen mathlang_assembler)
+set_target_properties(mathlang PROPERTIES INSTALL_RPATH "\$ORIGIN/../${CMAKE_INSTALL_LIBDIR}" BUILD_RPATH_USE_ORIGIN ON)
+mathlang_warnings(mathlang)
+if(BUILD_TESTING)
+    add_executable(mathlang_lexer_test tests/lexer/lexer_test.cpp)
+    target_link_libraries(mathlang_lexer_test PRIVATE mathlang_frontend)
+    add_test(NAME lexer COMMAND mathlang_lexer_test)
+    add_executable(mathlang_parser_test tests/parser/parser_test.cpp)
+    target_link_libraries(mathlang_parser_test PRIVATE mathlang_frontend)
+    add_test(NAME parser COMMAND mathlang_parser_test)
+    add_executable(mathlang_semantic_test tests/semantic/semantic_test.cpp)
+    target_link_libraries(mathlang_semantic_test PRIVATE mathlang_frontend)
+    add_test(NAME semantic COMMAND mathlang_semantic_test)
+    add_executable(mathlang_runtime_test tests/runtime/runtime_test.cpp)
+    target_link_libraries(mathlang_runtime_test PRIVATE mathlang_frontend mathlang_runtime)
+    add_test(NAME runtime COMMAND mathlang_runtime_test)
+    add_executable(mathlang_compiler_test tests/compiler/compiler_test.cpp)
+    target_link_libraries(mathlang_compiler_test PRIVATE mathlang_frontend mathlang_codegen)
+    add_test(NAME compiler COMMAND mathlang_compiler_test)
+    foreach(test_target mathlang_lexer_test mathlang_parser_test mathlang_semantic_test mathlang_runtime_test mathlang_compiler_test)
+        target_include_directories(${test_target} PRIVATE include)
+        mathlang_warnings(${test_target})
+    endforeach()
 endif()
+install(TARGETS mathlang mathlang_runtime
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})

@@ -1,384 +1,80 @@
 #include "mathlang/semantic.hpp"
-
 #include <algorithm>
 #include <cctype>
 #include <iterator>
-#include <string>
 #include <utility>
-
 namespace mathlang {
 namespace {
-
-std::string lower(std::string value) {
-    for (char& c : value) {
-        c = static_cast<char>(
-            std::tolower(static_cast<unsigned char>(c)));
-    }
-
-    return value;
+std::string lower(std::string s) { for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return s; }
+bool zero_arg(const std::string& n) { return n=="pi"||n=="e"||n=="tau"||n=="goldenratio"||n=="golden_ratio"; }
+bool known(const std::string& n) {
+    static const char* names[]={"pi","e","tau","goldenratio","golden_ratio","abs","sqrt","cbrt","root","exp","ln","log","log10","log2","sin","cos","tan","asin","acos","atan","atan2","sind","sindeg","sin_deg","cosd","cosdeg","cos_deg","tand","tandeg","tan_deg","asind","asindeg","asin_deg","acosd","acosdeg","acos_deg","atand","atandeg","atan_deg","sinh","cosh","tanh","asinh","acosh","atanh","floor","ceil","ceiling","round","trunc","sign","min","max","pow","hypot","clamp","deg","rad","fact","factorial"};
+    return std::any_of(std::begin(names),std::end(names),[&](const char* p){return n==p;});
 }
-
-bool is_zero_argument_function(const std::string& name) {
-    return name == "pi" ||
-           name == "e" ||
-           name == "tau" ||
-           name == "goldenratio" ||
-           name == "golden_ratio";
+bool arity(const std::string& n,std::size_t c) {
+    if (zero_arg(n)) return c==0;
+    if (n=="root"||n=="min"||n=="max"||n=="pow"||n=="hypot"||n=="atan2") return c==2;
+    if (n=="clamp") return c==3;
+    if (n=="log") return c==1||c==2;
+    return c==1;
 }
-
-bool is_function_known(const std::string& name) {
-    static const char* const names[] = {
-        // Mathematical constants.
-        "pi",
-        "e",
-        "tau",
-        "goldenratio",
-        "golden_ratio",
-
-        // Basic math.
-        "abs",
-        "sqrt",
-        "cbrt",
-        "root",
-        "exp",
-
-        // Logarithms.
-        "ln",
-        "log",
-        "log10",
-        "log2",
-
-        // Trigonometry in radians.
-        "sin",
-        "cos",
-        "tan",
-        "asin",
-        "acos",
-        "atan",
-        "atan2",
-
-        // Trigonometry in degrees.
-        "sind",
-        "sindeg",
-        "sin_deg",
-
-        "cosd",
-        "cosdeg",
-        "cos_deg",
-
-        "tand",
-        "tandeg",
-        "tan_deg",
-
-        "asind",
-        "asindeg",
-        "asin_deg",
-
-        "acosd",
-        "acosdeg",
-        "acos_deg",
-
-        "atand",
-        "atandeg",
-        "atan_deg",
-
-        // Hyperbolic functions.
-        "sinh",
-        "cosh",
-        "tanh",
-        "asinh",
-        "acosh",
-        "atanh",
-
-        // Rounding and sign.
-        "floor",
-        "ceil",
-        "ceiling",
-        "round",
-        "trunc",
-        "sign",
-
-        // Multiple-argument functions.
-        "min",
-        "max",
-        "pow",
-        "hypot",
-        "clamp",
-
-        // Angle conversion.
-        "deg",
-        "rad",
-
-        // Factorial.
-        "fact",
-        "factorial"
-    };
-
-    return std::any_of(
-        std::begin(names),
-        std::end(names),
-        [&](const char* item) {
-            return name == item;
-        });
 }
-
-bool valid_arity(const std::string& name,
-                 std::size_t argument_count) {
-    if (is_zero_argument_function(name)) {
-        return argument_count == 0;
+SemanticResult SemanticAnalyzer::analyze(const Expression& e) const { return analyze_expression(e); }
+SemanticResult SemanticAnalyzer::analyze(const Program& p) const {
+    for (const auto& s:p.statements) {
+        if (const auto* a=dynamic_cast<const AssignmentStatement*>(s.get())) {
+            if (a->target.empty()) return error("Assignment target cannot be empty.");
+            auto r=analyze_expression(*a->value); if(!r.valid)return r;
+            if(r.type==ValueType::Boolean)return error("Variable assignments currently require numeric values.");
+        } else if (const auto* q=dynamic_cast<const PrintStatement*>(s.get())) {
+            auto r=analyze_expression(*q->value); if(!r.valid)return r;
+        } else if (const auto* e=dynamic_cast<const ExpressionStatement*>(s.get())) {
+            auto r=analyze_expression(*e->expression); if(!r.valid)return r;
+        } else return error("Program contains an unsupported statement.");
     }
-
-    if (name == "root" ||
-        name == "min" ||
-        name == "max" ||
-        name == "pow" ||
-        name == "hypot" ||
-        name == "atan2") {
-        return argument_count == 2;
-    }
-
-    if (name == "clamp") {
-        return argument_count == 3;
-    }
-
-    if (name == "log") {
-        return argument_count == 1 ||
-               argument_count == 2;
-    }
-
-    return argument_count == 1;
-}
-
-} // namespace
-
-SemanticResult SemanticAnalyzer::analyze(
-    const Expression& expression) const {
-    return analyze_expression(expression);
-}
-
-SemanticResult SemanticAnalyzer::analyze_expression(
-    const Expression& expression) const {
-
-    if (const auto* node =
-            dynamic_cast<const NumberExpression*>(&expression)) {
-        return analyze_number(*node);
-    }
-
-    if (const auto* node =
-            dynamic_cast<const IdentifierExpression*>(&expression)) {
-        return analyze_identifier(*node);
-    }
-
-    if (const auto* node =
-            dynamic_cast<const UnaryExpression*>(&expression)) {
-        return analyze_unary(*node);
-    }
-
-    if (const auto* node =
-            dynamic_cast<const BinaryExpression*>(&expression)) {
-        return analyze_binary(*node);
-    }
-
-    if (const auto* node =
-            dynamic_cast<const CallExpression*>(&expression)) {
-        return analyze_call(*node);
-    }
-
-    if (const auto* node =
-            dynamic_cast<const FactorialExpression*>(&expression)) {
-        return analyze_factorial(*node);
-    }
-
-    return error("Unknown expression.");
-}
-
-SemanticResult SemanticAnalyzer::analyze_number(
-    const NumberExpression&) const {
-    return valid(ValueType::Number);
-}
-
-SemanticResult SemanticAnalyzer::analyze_identifier(
-    const IdentifierExpression&) const {
-    // Constants and variables are resolved by the runtime.
     return valid(ValueType::Unknown);
 }
-
-SemanticResult SemanticAnalyzer::analyze_unary(
-    const UnaryExpression& expression) const {
-    const auto operand =
-        analyze_expression(*expression.operand);
-
-    if (!operand.valid) {
-        return operand;
-    }
-
-    if (operand.type != ValueType::Number &&
-        operand.type != ValueType::Unknown) {
-        return error(
-            "Unary operator requires a numeric expression.");
-    }
-
-    if (expression.op != "+" &&
-        expression.op != "-") {
-        return error(
-            "Unsupported unary operator: " + expression.op);
-    }
-
+SemanticResult SemanticAnalyzer::analyze_expression(const Expression& e) const {
+    if(const auto*n=dynamic_cast<const NumberExpression*>(&e))return analyze_number(*n);
+    if(const auto*n=dynamic_cast<const IdentifierExpression*>(&e))return analyze_identifier(*n);
+    if(const auto*n=dynamic_cast<const UnaryExpression*>(&e))return analyze_unary(*n);
+    if(const auto*n=dynamic_cast<const BinaryExpression*>(&e))return analyze_binary(*n);
+    if(const auto*n=dynamic_cast<const CallExpression*>(&e))return analyze_call(*n);
+    if(const auto*n=dynamic_cast<const FactorialExpression*>(&e))return analyze_factorial(*n);
+    return error("Unknown expression.");
+}
+SemanticResult SemanticAnalyzer::analyze_number(const NumberExpression&) const{return valid(ValueType::Number);}
+SemanticResult SemanticAnalyzer::analyze_identifier(const IdentifierExpression&) const{return valid(ValueType::Unknown);}
+SemanticResult SemanticAnalyzer::analyze_unary(const UnaryExpression&e) const{
+    auto r=analyze_expression(*e.operand);if(!r.valid)return r;
+    if(r.type!=ValueType::Number&&r.type!=ValueType::Unknown)return error("Unary operator requires a numeric expression.");
+    if(e.op!="+"&&e.op!="-")return error("Unsupported unary operator: "+e.op);
     return valid(ValueType::Number);
 }
-
-SemanticResult SemanticAnalyzer::analyze_binary(
-    const BinaryExpression& expression) const {
-    const auto left =
-        analyze_expression(*expression.left);
-
-    if (!left.valid) {
-        return left;
-    }
-
-    const auto right =
-        analyze_expression(*expression.right);
-
-    if (!right.valid) {
-        return right;
-    }
-
-    const std::string& op = expression.op;
-
-    const bool comparison =
-        op == "=" ||
-        op == "==" ||
-        op == "!=" ||
-        op == "≠" ||
-        op == "<" ||
-        op == ">" ||
-        op == "<=" ||
-        op == ">=" ||
-        op == "≤" ||
-        op == "≥";
-
-    if (comparison) {
-        const bool left_numeric =
-            left.type == ValueType::Number ||
-            left.type == ValueType::Unknown;
-
-        const bool right_numeric =
-            right.type == ValueType::Number ||
-            right.type == ValueType::Unknown;
-
-        if (!left_numeric || !right_numeric) {
-            return error(
-                "Comparison operators require numeric operands.");
-        }
-
-        return valid(ValueType::Boolean);
-    }
-
-    const bool arithmetic =
-        op == "+" ||
-        op == "-" ||
-        op == "*" ||
-        op == "×" ||
-        op == "/" ||
-        op == "÷" ||
-        op == "%" ||
-        op == "^";
-
-    if (!arithmetic) {
-        return error(
-            "Unsupported binary operator: " + op);
-    }
-
-    const bool left_numeric =
-        left.type == ValueType::Number ||
-        left.type == ValueType::Unknown;
-
-    const bool right_numeric =
-        right.type == ValueType::Number ||
-        right.type == ValueType::Unknown;
-
-    if (!left_numeric) {
-        return error("Left operand must be numeric.");
-    }
-
-    if (!right_numeric) {
-        return error("Right operand must be numeric.");
-    }
-
+SemanticResult SemanticAnalyzer::analyze_binary(const BinaryExpression&e) const{
+    auto l=analyze_expression(*e.left);if(!l.valid)return l;
+    auto r=analyze_expression(*e.right);if(!r.valid)return r;
+    const auto& o=e.op;
+    const bool cmp=o=="="||o=="=="||o=="!="||o=="≠"||o=="<"||o==">"||o=="<="||o==">="||o=="≤"||o=="≥";
+    const bool ln=l.type==ValueType::Number||l.type==ValueType::Unknown;
+    const bool rn=r.type==ValueType::Number||r.type==ValueType::Unknown;
+    if(!ln||!rn)return error(cmp?"Comparison operators require numeric operands.":"Arithmetic operators require numeric operands.");
+    if(cmp)return valid(ValueType::Boolean);
+    if(o!="+"&&o!="-"&&o!="*"&&o!="×"&&o!="/"&&o!="÷"&&o!="%"&&o!="^")return error("Unsupported binary operator: "+o);
     return valid(ValueType::Number);
 }
-
-SemanticResult SemanticAnalyzer::analyze_call(
-    const CallExpression& expression) const {
-    const std::string name =
-        lower(expression.callee);
-
-    if (name.empty()) {
-        return error("Function name cannot be empty.");
-    }
-
-    if (!is_function_known(name)) {
-        return error(
-            "Unknown math function: " +
-            expression.callee + ".");
-    }
-
-    if (!valid_arity(name, expression.arguments.size())) {
-        return error(
-            "Function '" + name +
-            "' received the wrong number of arguments.");
-    }
-
-    for (const auto& argument : expression.arguments) {
-        const auto result =
-            analyze_expression(*argument);
-
-        if (!result.valid) {
-            return result;
-        }
-
-        if (result.type == ValueType::Boolean) {
-            return error(
-                "Math functions require numeric arguments.");
-        }
-    }
-
+SemanticResult SemanticAnalyzer::analyze_call(const CallExpression&e) const{
+    const auto n=lower(e.callee);if(n.empty())return error("Function name cannot be empty.");
+    if(!known(n))return error("Unknown math function: "+e.callee+".");
+    if(!arity(n,e.arguments.size()))return error("Function '"+n+"' received the wrong number of arguments.");
+    for(const auto&a:e.arguments){auto r=analyze_expression(*a);if(!r.valid)return r;if(r.type==ValueType::Boolean)return error("Math functions require numeric arguments.");}
     return valid(ValueType::Number);
 }
-
-SemanticResult SemanticAnalyzer::analyze_factorial(
-    const FactorialExpression& expression) const {
-    const auto operand =
-        analyze_expression(*expression.operand);
-
-    if (!operand.valid) {
-        return operand;
-    }
-
-    if (operand.type != ValueType::Number &&
-        operand.type != ValueType::Unknown) {
-        return error(
-            "Factorial requires a numeric expression.");
-    }
-
+SemanticResult SemanticAnalyzer::analyze_factorial(const FactorialExpression&e) const{
+    auto r=analyze_expression(*e.operand);if(!r.valid)return r;
+    if(r.type!=ValueType::Number&&r.type!=ValueType::Unknown)return error("Factorial requires a numeric expression.");
     return valid(ValueType::Number);
 }
-
-SemanticResult SemanticAnalyzer::error(
-    std::string message) const {
-    SemanticResult result;
-    result.valid = false;
-    result.type = ValueType::Unknown;
-    result.error = std::move(message);
-    return result;
-}
-
-SemanticResult SemanticAnalyzer::valid(
-    ValueType type) const {
-    SemanticResult result;
-    result.valid = true;
-    result.type = type;
-    return result;
-}
-
+SemanticResult SemanticAnalyzer::error(std::string m) const{SemanticResult r;r.valid=false;r.type=ValueType::Unknown;r.error=std::move(m);return r;}
+SemanticResult SemanticAnalyzer::valid(ValueType t) const{SemanticResult r;r.valid=true;r.type=t;return r;}
 } // namespace mathlang
