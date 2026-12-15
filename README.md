@@ -164,11 +164,11 @@ Print(Sin(Pi() / 2))
 - Gán biến số, Print(...), biểu thức độc lập và dấu chấm phẩy.
 - Semantic analysis cho expression và program.
 - Interpreter chạy chương trình nhiều câu lệnh.
-- Math Core giữ Boost.Multiprecision 100 chữ số.
+- Math Core giữ Boost.Multiprecision 100 chữ số; runtime in tối đa 100 chữ số có nghĩa.
 - Hybrid runtime: Value, memory arena, error state, math dispatch, I/O và C ABI.
 - Code generator AArch64 cho các node AST hiện có.
 - Assembler adapter gọi Clang để tạo object file .o.
-- CTest cho lexer, parser, semantic, runtime và compiler.
+- CTest cho lexer, parser, semantic, runtime và compiler; kiểm tra dùng điều kiện trả mã lỗi nên vẫn có hiệu lực ở Release.
 
 ### Chưa tuyên bố hoàn tất
 

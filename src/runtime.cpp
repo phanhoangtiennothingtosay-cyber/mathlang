@@ -13,7 +13,7 @@ std::string lower(std::string value) {
     return value;
 }
 void write_value(std::ostream& out, const RuntimeValue& value) {
-    if (value.type == RuntimeValue::Type::Number) out << std::setprecision(61) << std::defaultfloat << value.number << '\n';
+    if (value.type == RuntimeValue::Type::Number) out << std::setprecision(100) << std::defaultfloat << value.number << '\n';
     else if (value.type == RuntimeValue::Type::Boolean) out << (value.boolean ? "true" : "false") << '\n';
 }
 RuntimeResult completed() {
